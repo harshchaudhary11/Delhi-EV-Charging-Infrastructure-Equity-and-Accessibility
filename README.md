@@ -19,3 +19,16 @@ Used for spatial weights construction, geographical neighbourhood analysis, spat
 Used for Exploratory Spatial Data Analysis (ESDA), including Global Moran's I, Local Moran's I (LISA), spatial autocorrelation, hotspot identification, and geographical clustering.
 9. Matplotlib:
 Used for creating data visualizations, statistical graphs, trend analysis, scatter plots, histograms, and graphical representations of research findings.
+
+## Dataset
+
+1.EV_dataset_with_Per_Kw_Prize_FINAL.csv
+Features:
+
+This dataset supports charging station distribution analysis, geographical mapping, vendor comparison, location-based analysis, and charging price exploration.
+
+2.ward_metrics.csv
+
+Features:
+
+This dataset supports ward-level infrastructure analysis, geographical density comparisons, spatial autocorrelation research, and the identification of spatial patterns.
