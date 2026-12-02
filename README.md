@@ -1,0 +1,2 @@
+# Delhi-EV-Charging-Infrastructure-Equity-and-Accessibility
+This project focuses on analyzing Delhi’s EV charging infrastructure to understand how well charging stations are distributed across the city. It uses Python and spatial data analysis to identify accessibility gaps, study regional inequalities, and find suitable locations for new charging stations to support better EV infrastructure planning.
