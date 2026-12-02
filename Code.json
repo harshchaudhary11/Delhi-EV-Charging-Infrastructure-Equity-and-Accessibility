@@ -1,1 +1,639 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from pathlib import Path
+from sklearn.ensemble import RandomForestRegressor, ExtraTreesRegressor, GradientBoostingRegressor, RandomForestClassifier
+from sklearn.metrics import mean_absolute_error, mean_squared_error
+from sklearn.model_selection import TimeSeriesSplit
+from sklearn.preprocessing import StandardScaler
+from sklearn.cluster import KMeans
+import folium
+from folium.plugins import MarkerCluster, HeatMap
+from IPython.display import display
+plt.style.use('seaborn-v0_8-whitegrid')
+pd.set_option('display.max_columns', 100)
+
+
+ev_sales = pd.read_csv("/content/EV_Dataset_Mumbai_Delhi_Sales_ML_Ranges-Mumbai and Delhi.csv")
+ev_charging = pd.read_csv("/content/EV_dataset_with_Per_Kw_Prize_FINAL (1).csv")
+
+
+
+charging = ev_charging.copy()
+sales = ev_sales.copy()
+charging.columns = [str(c).strip() for c in charging.columns]
+sales.columns = [str(c).strip() for c in sales.columns]
+
+for df in [charging, sales]:
+    for c in df.select_dtypes(include='object').columns:
+        df[c] = df[c].astype(str).str.strip()
+
+print("Charging city counts:")
+display(charging['city'].value_counts(dropna=False).head(20) if 'city' in charging else pd.Series(dtype=int))
+print("Sales city counts:")
+display(sales['City'].value_counts(dropna=False).head(20) if 'City' in sales else pd.Series(dtype=int))
+print("Sales state counts:")
+display(sales['State'].value_counts(dropna=False).head(20) if 'State' in sales else pd.Series(dtype=int))
+
+charging_city_col = 'city'
+charging_delhi = charging[
+    charging[charging_city_col].astype(str).str.contains(r'\bDelhi\b', case=False, na=False)
+].copy()
+
+sales_delhi = sales[
+    sales['City'].astype(str).str.contains(r'\bDelhi\b', case=False, na=False)
+    | sales['State'].astype(str).str.contains(r'Delhi', case=False, na=False)
+].copy()
+
+for c in ['latitude', 'longitude']:
+    if c in charging_delhi:
+        charging_delhi[c] = pd.to_numeric(charging_delhi[c], errors='coerce')
+for c in ['Model Year', 'Sales', 'Electric Range', 'Base MSRP']:
+    if c in sales_delhi:
+        sales_delhi[c] = pd.to_numeric(sales_delhi[c], errors='coerce')
+
+charging_delhi = charging_delhi.dropna(subset=['latitude', 'longitude'])
+charging_delhi = charging_delhi[
+    charging_delhi['latitude'].between(28.35, 28.90)
+    & charging_delhi['longitude'].between(76.80, 77.45)
+].copy()
+
+sales_delhi = sales_delhi.dropna(subset=['Model Year', 'Sales'])
+sales_delhi['Model Year'] = sales_delhi['Model Year'].astype(int)
+
+print(f"Delhi charging stations/records: {len(charging_delhi):,}")
+print(f"Delhi EV sales records: {len(sales_delhi):,}")
+display(charging_delhi[['name','address','latitude','longitude','Per Kw Prize']].head(10))
+display(sales_delhi[['City','Model Year','Make','Model','Electric Vehicle Type','Sales']].head(10))
+
+
+
+charging = ev_charging.copy()
+sales = ev_sales.copy()
+charging.columns = [str(c).strip() for c in charging.columns]
+sales.columns = [str(c).strip() for c in sales.columns]
+
+for df in [charging, sales]:
+    for c in df.select_dtypes(include='object').columns:
+        df[c] = df[c].astype(str).str.strip()
+
+print("Charging city counts:")
+display(charging['city'].value_counts(dropna=False).head(20) if 'city' in charging else pd.Series(dtype=int))
+print("Sales city counts:")
+display(sales['City'].value_counts(dropna=False).head(20) if 'City' in sales else pd.Series(dtype=int))
+print("Sales state counts:")
+display(sales['State'].value_counts(dropna=False).head(20) if 'State' in sales else pd.Series(dtype=int))
+
+charging_city_col = 'city'
+charging_delhi = charging[
+    charging[charging_city_col].astype(str).str.contains(r'\bDelhi\b', case=False, na=False)
+].copy()
+
+sales_delhi = sales[
+    sales['City'].astype(str).str.contains(r'\bDelhi\b', case=False, na=False)
+    | sales['State'].astype(str).str.contains(r'Delhi', case=False, na=False)
+].copy()
+
+for c in ['latitude', 'longitude']:
+    if c in charging_delhi:
+        charging_delhi[c] = pd.to_numeric(charging_delhi[c], errors='coerce')
+for c in ['Model Year', 'Sales', 'Electric Range', 'Base MSRP']:
+    if c in sales_delhi:
+        sales_delhi[c] = pd.to_numeric(sales_delhi[c], errors='coerce')
+
+charging_delhi = charging_delhi.dropna(subset=['latitude', 'longitude'])
+charging_delhi = charging_delhi[
+    charging_delhi['latitude'].between(28.35, 28.90)
+    & charging_delhi['longitude'].between(76.80, 77.45)
+].copy()
+
+sales_delhi = sales_delhi.dropna(subset=['Model Year', 'Sales'])
+sales_delhi['Model Year'] = sales_delhi['Model Year'].astype(int)
+
+print(f"Delhi charging stations/records: {len(charging_delhi):,}")
+print(f"Delhi EV sales records: {len(sales_delhi):,}")
+display(charging_delhi[['name','address','latitude','longitude','Per Kw Prize']].head(10))
+display(sales_delhi[['City','Model Year','Make','Model','Electric Vehicle Type','Sales']].head(10))
+
+
+
+if sales_delhi.empty:
+    print("No Delhi rows found. Review the city/state counts above and adjust the Delhi filter to match the source labels.")
+else:
+    annual_sales = (sales_delhi.groupby('Model Year', as_index=False)['Sales']
+                    .sum().sort_values('Model Year'))
+    display(annual_sales)
+
+    fig, axes = plt.subplots(2, 2, figsize=(16, 10))
+    sns.barplot(data=annual_sales, x='Model Year', y='Sales', ax=axes[0,0], color='#2878B5')
+    axes[0,0].set_title('Delhi: supplied EV sales by model year')
+    axes[0,0].tick_params(axis='x', rotation=45)
+
+    if 'Electric Vehicle Type' in sales_delhi:
+        vtype = sales_delhi.groupby('Electric Vehicle Type', as_index=False)['Sales'].sum().sort_values('Sales', ascending=False)
+        sns.barplot(data=vtype, y='Electric Vehicle Type', x='Sales', ax=axes[0,1], color='#4C9F70')
+        axes[0,1].set_title('Sales by vehicle type')
+
+    if 'Make' in sales_delhi:
+        make_sales = sales_delhi.groupby('Make', as_index=False)['Sales'].sum().nlargest(10, 'Sales')
+        sns.barplot(data=make_sales, y='Make', x='Sales', ax=axes[1,0], color='#E09F3E')
+        axes[1,0].set_title('Top 10 makes in supplied Delhi records')
+
+    if 'Electric Range' in sales_delhi:
+        sns.histplot(data=sales_delhi, x='Electric Range', weights='Sales', bins=20, ax=axes[1,1], color='#6C63FF')
+        axes[1,1].set_title('Sales-weighted electric-range distribution')
+    plt.tight_layout()
+    plt.show()
+
+    print("Rows per year (useful for checking sparse years):")
+    display(sales_delhi.groupby('Model Year').size().rename('record_count').reset_index())
+
+
+
+from sklearn.linear_model import LinearRegression
+
+if sales_delhi.empty:
+    print("No Delhi sales rows available for forecasting.")
+else:
+    annual = sales_delhi.groupby('Model Year', as_index=False)['Sales'].sum().sort_values('Model Year')
+    annual = annual[annual['Sales'] >= 0].copy()
+    years = annual['Model Year'].to_numpy()
+    y = annual['Sales'].to_numpy(dtype=float)
+    future_years = np.arange(max(2027, int(years.max()) + 1), 2036)
+
+    if len(annual) < 4:
+        print("Too few distinct model years for a reliable ML forecast. Showing trend line only; obtain more years of validated data.")
+    X = years.reshape(-1, 1)
+    X_future = future_years.reshape(-1, 1)
+
+    models = {
+        'Linear Trend': LinearRegression(),
+        'Random Forest': RandomForestRegressor(n_estimators=400, random_state=42, min_samples_leaf=1),
+        'Extra Trees': ExtraTreesRegressor(n_estimators=400, random_state=42, min_samples_leaf=1),
+        'Gradient Boosting': GradientBoostingRegressor(random_state=42)
+    }
+    results = []
+    if len(annual) >= 5:
+        split = max(3, len(annual)-2)
+        X_train, X_test = X[:split], X[split:]
+        y_train, y_test = y[:split], y[split:]
+        for name, model in models.items():
+            model.fit(X_train, y_train)
+            pred = np.maximum(0, model.predict(X_test))
+            results.append({'Model':name, 'MAE':mean_absolute_error(y_test, pred),
+                            'RMSE':mean_squared_error(y_test, pred)**0.5})
+        metrics = pd.DataFrame(results).sort_values('RMSE')
+        display(metrics)
+    else:
+        metrics = pd.DataFrame()
+
+    forecast_frames = []
+    for name, model in models.items():
+        model.fit(X, y)
+        pred = np.maximum(0, model.predict(X_future))
+        forecast_frames.append(pd.DataFrame({'Year':future_years, 'Forecast_Sales':pred, 'Model':name}))
+    forecast_all = pd.concat(forecast_frames, ignore_index=True)
+
+    selected_model = metrics.iloc[0]['Model'] if not metrics.empty else 'Linear Trend'
+    forecast = forecast_all[forecast_all['Model'] == selected_model].copy()
+    forecast['Forecast_Sales'] = forecast['Forecast_Sales'].round().astype(int)
+    print("Selected model:", selected_model)
+    display(forecast)
+
+    plt.figure(figsize=(13,6))
+    plt.plot(annual['Model Year'], annual['Sales'], marker='o', linewidth=2.5, label='Observed supplied data')
+    plt.plot(forecast['Year'], forecast['Forecast_Sales'], marker='o', linestyle='--', linewidth=2.5,
+             label=f'{selected_model} forecast')
+    plt.axvline(annual['Model Year'].max(), linestyle=':', alpha=.7)
+    plt.title('Delhi EV sales: historical supplied data and forecast to 2035')
+    plt.xlabel('Year'); plt.ylabel('Sales (dataset units)')
+    plt.legend(); plt.tight_layout(); plt.show()
+
+    plt.figure(figsize=(13,6))
+    for model_name, grp in forecast_all.groupby('Model'):
+        plt.plot(grp['Year'], grp['Forecast_Sales'], marker='o', label=model_name)
+    plt.title('Forecast comparison: Delhi EV sales through 2035')
+    plt.xlabel('Year'); plt.ylabel('Sales (dataset units)')
+    plt.legend(); plt.tight_layout(); plt.show()
+
+
+
+from sklearn.linear_model import LinearRegression
+
+if sales_delhi.empty:
+    print("No Delhi sales rows available for forecasting.")
+else:
+    annual = sales_delhi.groupby('Model Year', as_index=False)['Sales'].sum().sort_values('Model Year')
+    annual = annual[annual['Sales'] >= 0].copy()
+    years = annual['Model Year'].to_numpy()
+    y = annual['Sales'].to_numpy(dtype=float)
+    future_years = np.arange(max(2027, int(years.max()) + 1), 2036)
+
+    if len(annual) < 4:
+        print("Too few distinct model years for a reliable ML forecast. Showing trend line only; obtain more years of validated data.")
+    X = years.reshape(-1, 1)
+    X_future = future_years.reshape(-1, 1)
+
+    models = {
+        'Linear Trend': LinearRegression(),
+        'Random Forest': RandomForestRegressor(n_estimators=400, random_state=42, min_samples_leaf=1),
+        'Extra Trees': ExtraTreesRegressor(n_estimators=400, random_state=42, min_samples_leaf=1),
+        'Gradient Boosting': GradientBoostingRegressor(random_state=42)
+    }
+
+    results = []
+    if len(annual) >= 5:
+        split = max(3, len(annual)-2)
+        X_train, X_test = X[:split], X[split:]
+        y_train, y_test = y[:split], y[split:]
+        for name, model in models.items():
+            model.fit(X_train, y_train)
+            pred = np.maximum(0, model.predict(X_test))
+            results.append({'Model':name, 'MAE':mean_absolute_error(y_test, pred),
+                            'RMSE':mean_squared_error(y_test, pred)**0.5})
+        metrics = pd.DataFrame(results).sort_values('RMSE')
+        display(metrics)
+    else:
+        metrics = pd.DataFrame()
+
+    forecast_frames = []
+    for name, model in models.items():
+        model.fit(X, y)
+        pred = np.maximum(0, model.predict(X_future))
+        forecast_frames.append(pd.DataFrame({'Year':future_years, 'Forecast_Sales':pred, 'Model':name}))
+    forecast_all = pd.concat(forecast_frames, ignore_index=True)
+
+    selected_model = metrics.iloc[0]['Model'] if not metrics.empty else 'Linear Trend'
+    forecast = forecast_all[forecast_all['Model'] == selected_model].copy()
+    forecast['Forecast_Sales'] = forecast['Forecast_Sales'].round().astype(int)
+    print("Selected model:", selected_model)
+    display(forecast)
+
+    plt.figure(figsize=(13,6))
+    plt.plot(annual['Model Year'], annual['Sales'], marker='o', linewidth=2.5, label='Observed supplied data')
+    plt.plot(forecast['Year'], forecast['Forecast_Sales'], marker='o', linestyle='--', linewidth=2.5,
+             label=f'{selected_model} forecast')
+    plt.axvline(annual['Model Year'].max(), linestyle=':', alpha=.7)
+    plt.title('Delhi EV sales: historical supplied data and forecast to 2035')
+    plt.xlabel('Year'); plt.ylabel('Sales (dataset units)')
+    plt.legend(); plt.tight_layout(); plt.show()
+
+    plt.figure(figsize=(13,6))
+    for model_name, grp in forecast_all.groupby('Model'):
+        plt.plot(grp['Year'], grp['Forecast_Sales'], marker='o', label=model_name)
+    plt.title('Forecast comparison: Delhi EV sales through 2035')
+    plt.xlabel('Year'); plt.ylabel('Sales (dataset units)')
+    plt.legend(); plt.tight_layout(); plt.show()
+
+
+
+if charging_delhi.empty:
+    print("No charging-station rows survived the Delhi/location filter. Check source city labels and coordinate system.")
+else:
+    print("Station records by provider:")
+    if 'vendor_name' in charging_delhi:
+        display(charging_delhi.groupby('vendor_name').size().sort_values(ascending=False).head(15).rename('station_records').reset_index())
+
+    if 'Per Kw Prize' in charging_delhi:
+        charging_delhi['price_numeric'] = pd.to_numeric(
+            charging_delhi['Per Kw Prize'].astype(str).str.replace(r'[^0-9.]', '', regex=True),
+            errors='coerce'
+        )
+        display(charging_delhi['price_numeric'].describe().to_frame('Per Kw price'))
+        plt.figure(figsize=(9,5))
+        sns.histplot(charging_delhi['price_numeric'].dropna(), bins=12, color='#2878B5')
+        plt.title('Delhi charging price distribution (as supplied)')
+        plt.xlabel('Price per kW (₹, as labelled in source)')
+        plt.tight_layout(); plt.show()
+
+    charging_delhi['lat_bin'] = (charging_delhi['latitude'] / 0.01).round() * 0.01
+    charging_delhi['lon_bin'] = (charging_delhi['longitude'] / 0.01).round() * 0.01
+    grid_counts = (charging_delhi.groupby(['lat_bin','lon_bin'], as_index=False)
+                   .size().rename(columns={'size':'existing_station_records'})
+                   .sort_values('existing_station_records', ascending=False))
+    display(grid_counts.head(20))
+
+
+
+if len(charging_delhi) >= 5:
+    coords = charging_delhi[['latitude','longitude']].dropna().copy()
+    n_clusters = min(8, max(2, int(np.sqrt(len(coords)/2))))
+    km = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
+    charging_delhi.loc[coords.index, 'geo_cluster'] = km.fit_predict(coords)
+
+    cluster_summary = (charging_delhi.groupby('geo_cluster')
+        .agg(station_records=('name','size'),
+             center_lat=('latitude','mean'),
+             center_lon=('longitude','mean'))
+        .reset_index())
+    cluster_summary['supply_gap_priority'] = (
+        1 - cluster_summary['station_records'].rank(pct=True, ascending=True)
+    )
+    cluster_summary = cluster_summary.sort_values('supply_gap_priority', ascending=False)
+    display(cluster_summary)
+
+    plt.figure(figsize=(10,6))
+    sns.scatterplot(data=charging_delhi, x='longitude', y='latitude', hue='geo_cluster',
+                    palette='tab10', s=35, legend='full')
+    plt.title('Delhi charging station geographic clusters')
+    plt.xlabel('Longitude'); plt.ylabel('Latitude')
+    plt.tight_layout(); plt.show()
+else:
+    print("Need at least 5 valid Delhi station coordinates for clustering.")
+
+
+
+import folium
+import pandas as pd
+from folium.plugins import MarkerCluster
+from IPython.display import display
+
+if 'charging_delhi' in globals() and not charging_delhi.empty:
+    df_map = charging_delhi.copy()
+    df_map['price_numeric'] = pd.to_numeric(
+        df_map['Per Kw Prize'].astype(str).str.replace(r'[^0-9.]', '', regex=True),
+        errors='coerce'
+    )
+    df_map = df_map.dropna(subset=['latitude', 'longitude', 'price_numeric'])
+
+    min_p, max_p = df_map['price_numeric'].min(), df_map['price_numeric'].max()
+
+    def get_color(price):
+        if price < 18:
+            return 'green'
+        elif price < 22:
+            return 'orange'
+        else:
+            return 'red'
+
+    delhi_lat, delhi_lon = 28.6139, 77.2090
+    google_map = folium.Map(
+        location=[delhi_lat, delhi_lon],
+        zoom_start=11,
+        tiles='https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+        attr='Google'
+    )
+
+    folium.TileLayer(
+        tiles='https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+        attr='Google Satellite',
+        name='Google Satellite (Hybrid)'
+    ).add_to(google_map)
+
+    marker_cluster = MarkerCluster(name="EV Stations by Price").add_to(google_map)
+
+    for idx, r in df_map.iterrows():
+        price_val = r['price_numeric']
+        color_pin = get_color(price_val)
+
+        popup_html = f"""
+        <div style='font-family: Arial, sans-serif; font-size: 12px; width: 220px;'>
+            <h4 style='margin:0 0 5px 0; color:#2c3e50;'>{r.get('name', 'EV Station')}</h4>
+            <b>Address:</b> {r.get('address', 'N/A')}<br>
+            <b>Vendor:</b> {r.get('vendor_name', 'N/A')}<br>
+            <b style='color:#27ae60;'>Price: {r.get('Per Kw Prize', 'N/A')}</b><br>
+        </div>
+        """
+
+        folium.Marker(
+            location=[r['latitude'], r['longitude']],
+            popup=folium.Popup(popup_html, max_width=250),
+            icon=folium.Icon(color=color_pin, icon='flash', prefix='fa'),
+        ).add_to(marker_cluster)
+
+    if 'cluster_summary' in globals() and not cluster_summary.empty:
+        feature_group_centers = folium.FeatureGroup(name="Expansion Priority Centers").add_to(google_map)
+        for idx, row in cluster_summary.iterrows():
+            c_id = int(row['geo_cluster'])
+            prio = row['supply_gap_priority']
+
+            center_popup = f"""
+            <div style='font-family: Arial, sans-serif; font-size: 12px; width: 200px;'>
+                <h4 style='margin:0 0 5px 0; color:#d35400;'>★ Expansion Target {c_id}</h4>
+                <b>Supply Gap Score:</b> {prio:.2f}<br>
+                <b>Existing Stations in Cluster:</b> {int(row['station_records'])}<br>
+            </div>
+            """
+
+            folium.CircleMarker(
+                location=[row['center_lat'], row['center_lon']],
+                radius=15,
+                color='red' if prio >= 0.6 else 'orange',
+                fill=True,
+                fill_color='yellow',
+                fill_opacity=0.7,
+                popup=folium.Popup(center_popup, max_width=220)
+            ).add_to(feature_group_centers)
+
+    folium.LayerControl().add_to(google_map)
+    google_map.save("delhi_real_google_map.html")
+    print("Interactive map successfully generated!")
+
+    display(google_map)
+else:
+    print("Dataset coordinates are not loaded or empty.")
+
+
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+from sklearn.linear_model import LinearRegression
+from sklearn.ensemble import (
+    RandomForestRegressor,
+    ExtraTreesRegressor,
+    GradientBoostingRegressor
+)
+from sklearn.metrics import mean_absolute_error
+
+
+df = sales_delhi.copy()
+
+df["Model Year"] = pd.to_numeric(df["Model Year"], errors="coerce")
+df["Sales"] = pd.to_numeric(df["Sales"], errors="coerce")
+
+df = df.dropna(subset=["Model Year", "Sales"])
+df["Model Year"] = df["Model Year"].astype(int)
+df = df[df["Model Year"] <= 2026]
+
+annual = (
+    df.groupby("Model Year")["Sales"]
+    .sum()
+    .sort_index()
+)
+
+annual = annual[annual >= 0]
+
+if len(annual) < 3:
+    raise ValueError(
+        "At least 3 distinct years of Delhi EV sales are needed. "
+        "Check the Delhi filter and your dataset."
+    )
+
+print("Historical Delhi EV sales:")
+display(annual.rename("Annual sales").to_frame())
+
+X = annual.index.to_numpy().reshape(-1, 1)
+y = annual.to_numpy(dtype=float)
+
+models = {
+    "Linear Regression": LinearRegression(),
+    "Random Forest": RandomForestRegressor(
+        n_estimators=300, random_state=42
+    ),
+    "Extra Trees": ExtraTreesRegressor(
+        n_estimators=300, random_state=42
+    ),
+    "Gradient Boosting": GradientBoostingRegressor(
+        random_state=42
+    )
+}
+
+scores = []
+
+if len(annual) >= 5:
+    split = len(annual) - max(1, int(np.ceil(len(annual) * 0.2)))
+
+    for name, model in models.items():
+        model.fit(X[:split], y[:split])
+        pred = np.maximum(0, model.predict(X[split:]))
+
+        scores.append({
+            "Model": name,
+            "MAE": mean_absolute_error(y[split:], pred)
+        })
+
+    score_table = pd.DataFrame(scores).sort_values("MAE")
+    print("Chronological holdout model comparison:")
+    display(score_table)
+
+    best_name = score_table.iloc[0]["Model"]
+else:
+    best_name = "Linear Regression"
+    print("Few historical years: using Linear Regression baseline.")
+
+best_model = models[best_name]
+best_model.fit(X, y)
+
+
+future_years = np.arange(2027, 2036)
+X_future = future_years.reshape(-1, 1)
+
+predicted_sales = np.maximum(0, best_model.predict(X_future))
+
+forecast = pd.DataFrame({
+    "Year": future_years,
+    "Predicted_new_EV_sales": predicted_sales
+})
+
+forecast["Predicted_new_EV_sales"] = (
+    forecast["Predicted_new_EV_sales"].round().astype(int)
+)
+
+historical_cumulative = annual.sum()
+
+forecast["Estimated_cumulative_EV_fleet"] = (
+    historical_cumulative +
+    forecast["Predicted_new_EV_sales"].cumsum()
+).astype(int)
+
+print("Selected sales model:", best_name)
+display(forecast)
+
+EVS_PER_STATION = {
+    "High infrastructure provision (50 EVs/station)": 50,
+    "Medium provision (100 EVs/station)": 100,
+    "Lower provision (150 EVs/station)": 150
+}
+existing_station_count = len(charging_delhi.dropna(
+    subset=["latitude", "longitude"]
+).drop_duplicates(subset=["latitude", "longitude"]))
+
+forecast["Existing_station_records"] = existing_station_count
+
+for scenario, ev_ratio in EVS_PER_STATION.items():
+    required_col = "Required stations - " + scenario
+    additional_col = "Additional stations - " + scenario
+
+    forecast[required_col] = np.ceil(
+        forecast["Estimated_cumulative_EV_fleet"] / ev_ratio
+    ).astype(int)
+
+    forecast[additional_col] = np.maximum(
+        forecast[required_col] - existing_station_count, 0
+    )
+
+print("Current Delhi station-coordinate records:", existing_station_count)
+print("Charging-station requirement scenarios:")
+display(forecast)
+
+plt.figure(figsize=(13, 6))
+
+plt.plot(
+    annual.index, annual.values,
+    marker="o", linewidth=2.5,
+    label="Historical supplied sales"
+)
+
+plt.plot(
+    forecast["Year"], forecast["Predicted_new_EV_sales"],
+    marker="o", linestyle="--", linewidth=2.5,
+    label=f"ML forecast: {best_name}"
+)
+
+plt.axvline(annual.index.max(), linestyle=":", color="gray")
+plt.title("Delhi EV Sales Forecast Through 2035")
+plt.xlabel("Year")
+plt.ylabel("Annual sales (dataset units)")
+plt.legend()
+plt.tight_layout()
+plt.show()
+
+plt.figure(figsize=(13, 7))
+
+for scenario in EVS_PER_STATION:
+    col = "Required stations - " + scenario
+    plt.plot(
+        forecast["Year"], forecast[col],
+        marker="o", linewidth=2.5, label=scenario
+    )
+
+plt.axhline(
+    existing_station_count, linestyle=":",
+    color="gray", label="Current coordinate records"
+)
+
+plt.title("Delhi: Charging Stations Required as EV Fleet Grows")
+plt.xlabel("Year")
+plt.ylabel("Estimated required public charging stations")
+plt.legend()
+plt.tight_layout()
+plt.show()
+
+plt.figure(figsize=(13, 7))
+
+for scenario in EVS_PER_STATION:
+    col = "Additional stations - " + scenario
+    plt.plot(
+        forecast["Year"], forecast[col],
+        marker="o", linewidth=2.5, label=scenario
+    )
+
+plt.title("Delhi: Indicative Additional Charging Infrastructure")
+plt.xlabel("Year")
+plt.ylabel("Additional stations above current recorded count")
+plt.legend()
+plt.tight_layout()
+plt.show()
+
+forecast.to_csv(
+    "Delhi_EV_Sales_and_Charging_Station_Forecast_2035.csv",
+    index=False
+)
+
+print("Forecast saved successfully.")
+print("Download the CSV from the Colab Files panel.")
+
 
